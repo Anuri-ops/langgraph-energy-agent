@@ -123,7 +123,17 @@ def run():
             assert api.get("/identity").status_code == 401
             for tokens, client in [(first, "energy-app-a"), (second, "energy-app-b")]:
                 response = api.get("/identity", headers=headers(tokens["access_token"]))
-                assert response.status_code == 200, "Valid access token rejected"
+                if response.status_code != 200:
+                    # Only log boolean diagnostics; never disclose the token or user identity.
+                    c = jwt.decode(tokens["access_token"], options={"verify_signature": False})
+                    aud = c.get("aud", [])
+                    print("Access-token checks:", {"http_status": response.status_code,
+                        "audience_ok": aud == AUDIENCE or (isinstance(aud, list) and AUDIENCE in aud),
+                        "issuer_ok": c.get("iss") == ISSUER, "type_ok": c.get("typ") == "Bearer",
+                        "client_ok": c.get("azp") == client,
+                        "role_ok": "energy-reader" in c.get("realm_access", {}).get("roles", []),
+                        "required_claims": all(k in c for k in ("exp", "iat", "iss", "aud", "sub"))}, flush=True)
+                assert response.status_code == 200, f"Valid access token rejected: {response.status_code}"
                 assert response.json() == {"sub": sub_a, "client": client, "role": "energy-reader"}
             assert api.get("/identity", headers=headers(first["id_token"])).status_code == 401
             assert api.get("/identity", headers=headers(wrong["access_token"])).status_code == 401

@@ -8,17 +8,23 @@ from pathlib import Path
 def client(client_id, audience=True):
     return {
         "clientId": client_id, "enabled": True, "protocol": "openid-connect",
-        "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
+        "publicClient": True, "fullScopeAllowed": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
         "implicitFlowEnabled": False, "serviceAccountsEnabled": False,
         "redirectUris": [f"http://127.0.0.1:8766/callback/{client_id}"],
         "attributes": {"pkce.code.challenge.method": "S256"},
-        "defaultClientScopes": ["profile", "email", "roles"],
+        "defaultClientScopes": ["profile", "email"],
         "protocolMappers": [{
+            "name": "energy realm roles", "protocol": "openid-connect",
+            "protocolMapper": "oidc-usermodel-realm-role-mapper",
+            "config": {"multivalued": "true", "claim.name": "realm_access.roles",
+                       "jsonType.label": "String", "access.token.claim": "true",
+                       "id.token.claim": "false", "userinfo.token.claim": "false"},
+        }] + ([{
             "name": "energy-api audience", "protocol": "openid-connect",
             "protocolMapper": "oidc-audience-mapper",
             "config": {"included.custom.audience": "energy-api", "access.token.claim": "true",
                        "id.token.claim": "false"},
-        }] if audience else [],
+        }] if audience else []),
     }
 
 
