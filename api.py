@@ -59,12 +59,17 @@ def verify_api_key(x_api_key: Annotated[str | None, Header(alias="X-API-Key")] =
 
 
 def get_agent_runner() -> Callable[[str], dict]:
-    """Import only after authentication/validation; no model work on unauthorised requests.
+    """Return a lazy runner without importing the agent during dependency resolution.
 
-    This dependency can be overridden in tests, so tests never spend API tokens.
+    FastAPI may evaluate dependencies before validating the request body.
+    Only the handler calls this runner, after auth and body validation succeed.
+    The import also occurs inside the handler's sanitized error boundary.
     """
-    from agent import run_agent
-    return run_agent
+    def run(question: str) -> dict:
+        from agent import run_agent
+        return run_agent(question)
+
+    return run
 
 
 @app.get("/health")
