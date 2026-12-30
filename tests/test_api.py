@@ -197,3 +197,33 @@ def test_health_does_not_invoke_agent_when_no_api_key(client, monkeypatch):
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
     assert calls == []
+
+
+def test_real_dependency_defers_agent_import_until_valid_request(monkeypatch):
+    """Regression: test the actual dependency, not the mocked runner fixture."""
+    import builtins
+
+    monkeypatch.setenv("ENERGY_AGENT_API_KEY", "test-secret-only")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    original_import = builtins.__import__
+    attempts = []
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "agent":
+            attempts.append(name)
+            raise ImportError("simulated missing model credentials")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    with TestClient(app) as http:
+        assert http.get("/health").status_code == 200
+        assert http.post("/ask", json={"question": "test"}).status_code == 401
+        headers = {"X-API-Key": "test-secret-only"}
+        assert http.post("/ask", headers=headers, json={"question": ""}).status_code == 422
+        assert attempts == []
+        # A valid request imports the agent, but an initialization failure is
+        # handled by the same sanitized error boundary as execution errors.
+        response = http.post("/ask", headers=headers, json={"question": "test"})
+        assert response.status_code == 502
+        assert response.json() == {"detail": "Agent execution failed"}
+        assert attempts == ["agent"]
