@@ -26,7 +26,7 @@ function Wait-Ready([int]$Expected) {
     Write-Output "Ready replicas: $Expected"
 }
 
-Invoke-Lab get deployments,pods,services
+Invoke-Lab get 'deployments,pods,services'
 if ($ScaleTest) {
     Wait-Ready 1
     try {
