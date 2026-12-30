@@ -1,0 +1,58 @@
+name: Local Kubernetes smoke test
+on:
+  push:
+    paths:
+      - 'k8s/**'
+      - '.github/workflows/k8s-smoke.yml'
+      - 'Dockerfile'
+      - 'api.py'
+  pull_request:
+    paths:
+      - 'k8s/**'
+      - '.github/workflows/k8s-smoke.yml'
+      - 'Dockerfile'
+      - 'api.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1.12.0
+        with:
+          cluster_name: energy-agent-ci
+      - name: Build and load local image
+        run: |
+          docker build -t langgraph-energy-agent:local .
+          kind load docker-image langgraph-energy-agent:local --name energy-agent-ci
+      - name: Deploy and smoke-test without LLM credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$(openssl rand -hex 32)"
+          echo "::add-mask::$key"
+          kubectl create secret generic energy-agent-secret --from-literal=ENERGY_AGENT_API_KEY="$key"
+          kubectl apply -f k8s/local.yaml
+          kubectl rollout status deployment/energy-agent --timeout=180s
+          kubectl port-forward service/energy-agent 18000:8000 >/tmp/energy-agent-port-forward.log 2>&1 &
+          pf=$!
+          trap 'kill "$pf" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:18000/health > /tmp/health.json; then break; fi
+            sleep 2
+          done
+          python -c 'import json; assert json.load(open("/tmp/health.json")) == {"status": "ok"}'
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18000/ask -H 'Content-Type: application/json' -d '{"question":"test"}')
+          test "$code" = 401
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18000/ask -H "X-API-Key: $key" -H 'Content-Type: application/json' -d '{"question":""}')
+          test "$code" = 422
+          kubectl get deployment,service,pods
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get pods -o wide || true
+          kubectl describe deployment energy-agent || true
+          kubectl logs deployment/energy-agent --tail=100 || true
