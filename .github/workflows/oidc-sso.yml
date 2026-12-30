@@ -38,7 +38,16 @@ jobs:
           export OIDC_LAB_PASSWORD="$(openssl rand -hex 32)"
           echo "::add-mask::$OIDC_LAB_PASSWORD"
           realm_dir="$(mktemp -d)"
-          trap 'docker rm -f energy-idp >/dev/null 2>&1 || true; rm -rf "$realm_dir"' EXIT
+          cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              docker inspect -f '{{.State.Status}} OOM={{.State.OOMKilled}} exit={{.State.ExitCode}}' energy-idp || true
+            fi
+            docker rm -f energy-idp >/dev/null 2>&1 || true
+            rm -rf "$realm_dir"
+            return "$status"
+          }
+          trap cleanup EXIT
           python -m enterprise_auth.realm "$realm_dir/energy-lab-realm.json"
           chmod 755 "$realm_dir"
           chmod 644 "$realm_dir/energy-lab-realm.json"

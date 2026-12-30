@@ -3,6 +3,9 @@ import base64
 import hashlib
 import os
 import secrets
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
@@ -12,6 +15,32 @@ from playwright.sync_api import sync_playwright
 
 from api import get_agent_runner
 from enterprise_auth.api import app, ISSUER, AUDIENCE
+
+
+class CallbackHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if urlsplit(self.path).path.startswith("/callback/energy-"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"Local authorization callback received")
+        else:
+            self.send_error(404)
+    def log_message(self, format, *args):
+        pass  # Never log authorization codes or callback query strings.
+
+
+@contextmanager
+def callback_server():
+    server = ThreadingHTTPServer(("127.0.0.1", 8766), CallbackHandler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def authorize(page, session, metadata, client_id, username=None, reject_bad_verifier=False):
@@ -57,7 +86,7 @@ def headers(token):
 
 def run():
     os.environ["ENERGY_OIDC_LAB"] = "1"
-    with httpx.Client(timeout=15, trust_env=False) as session, sync_playwright() as pw:
+    with callback_server(), httpx.Client(timeout=15, trust_env=False) as session, sync_playwright() as pw:
         metadata = session.get(ISSUER + "/.well-known/openid-configuration").json()
         assert metadata["issuer"] == ISSUER
         for field in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
@@ -66,11 +95,10 @@ def run():
         try:
             def fresh_page():
                 context = browser.new_context()
-                context.route("http://127.0.0.1:8766/callback/**",
-                    lambda route: route.fulfill(status=200, body="Local callback received"))
                 return context, context.new_page()
             reader_context, page = fresh_page()
             first, sub_a = authorize(page, session, metadata, "energy-app-a", "reader")
+            print("PASS: first application authorization code and verified ID token.", flush=True)
             second, sub_b = authorize(page, session, metadata, "energy-app-b")
             assert sub_a == sub_b
             print("PASS: authorization code + S256 PKCE and OIDC nonce; second client reused the same SSO browser session.")
