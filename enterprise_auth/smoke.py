@@ -3,26 +3,18 @@ import base64
 import hashlib
 import os
 import secrets
-from html.parser import HTMLParser
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import jwt
 from fastapi.testclient import TestClient
+from playwright.sync_api import sync_playwright
 
 from api import get_agent_runner
 from enterprise_auth.api import app, ISSUER, AUDIENCE
 
 
-class LoginForm(HTMLParser):
-    action = None
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        if tag == "form" and attrs.get("id") == "kc-form-login":
-            self.action = attrs.get("action")
-
-
-def authorize(session, metadata, client_id, username=None, reject_bad_verifier=False):
+def authorize(page, session, metadata, client_id, username=None, reject_bad_verifier=False):
     state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     redirect_uri = f"http://127.0.0.1:8766/callback/{client_id}"
@@ -31,18 +23,13 @@ def authorize(session, metadata, client_id, username=None, reject_bad_verifier=F
         "code_challenge": challenge, "code_challenge_method": "S256"}
     if username is None:
         params["prompt"] = "none"  # Must reuse existing IdP browser session, not a password grant.
-    response = session.get(metadata["authorization_endpoint"], params=params, follow_redirects=False)
+    page.goto(metadata["authorization_endpoint"] + "?" + urlencode(params))
     if username is not None:
-        assert response.status_code == 200, "Expected IdP login form"
-        parser = LoginForm()
-        parser.feed(response.text)
-        assert parser.action, "Login form missing"
-        action = urljoin(str(response.url), parser.action)
-        assert urlsplit(action).netloc == urlsplit(ISSUER).netloc, "Unexpected login origin"
-        response = session.post(action, data={"username": username,
-            "password": os.environ["OIDC_LAB_PASSWORD"], "credentialId": ""}, follow_redirects=False)
-    assert response.status_code in (302, 303), "Authorization callback not returned"
-    target = urlsplit(response.headers["location"])
+        page.locator("#username").fill(username)
+        page.locator("#password").fill(os.environ["OIDC_LAB_PASSWORD"])
+        page.locator("#kc-login").click()
+    page.wait_for_url(redirect_uri + "?**", timeout=20000)
+    target = urlsplit(page.url)
     expected = urlsplit(redirect_uri)
     assert (target.scheme, target.netloc, target.path) == (expected.scheme, expected.netloc, expected.path)
     query = parse_qs(target.query)
@@ -70,20 +57,32 @@ def headers(token):
 
 def run():
     os.environ["ENERGY_OIDC_LAB"] = "1"
-    with httpx.Client(timeout=15, trust_env=False) as session:
+    with httpx.Client(timeout=15, trust_env=False) as session, sync_playwright() as pw:
         metadata = session.get(ISSUER + "/.well-known/openid-configuration").json()
         assert metadata["issuer"] == ISSUER
         for field in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             assert metadata[field].startswith(ISSUER + "/")
-        first, sub_a = authorize(session, metadata, "energy-app-a", "reader")
-        second, sub_b = authorize(session, metadata, "energy-app-b")
-        assert sub_a == sub_b
-        print("PASS: authorization code + S256 PKCE and OIDC nonce; second client reused the same SSO session.")
-        authorize(session, metadata, "energy-app-a", reject_bad_verifier=True)
-        print("PASS: incorrect PKCE verifier rejected by identity provider.")
-        wrong, _ = authorize(session, metadata, "energy-wrong-audience")
-    with httpx.Client(timeout=15, trust_env=False) as viewer:
-        denied, _ = authorize(viewer, metadata, "energy-app-a", "viewer")
+        browser = pw.chromium.launch(headless=True)
+        try:
+            def fresh_page():
+                context = browser.new_context()
+                context.route("http://127.0.0.1:8766/callback/**",
+                    lambda route: route.fulfill(status=200, body="Local callback received"))
+                return context, context.new_page()
+            reader_context, page = fresh_page()
+            first, sub_a = authorize(page, session, metadata, "energy-app-a", "reader")
+            second, sub_b = authorize(page, session, metadata, "energy-app-b")
+            assert sub_a == sub_b
+            print("PASS: authorization code + S256 PKCE and OIDC nonce; second client reused the same SSO browser session.")
+            authorize(page, session, metadata, "energy-app-a", reject_bad_verifier=True)
+            print("PASS: incorrect PKCE verifier rejected by identity provider.")
+            wrong, _ = authorize(page, session, metadata, "energy-wrong-audience")
+            reader_context.close()
+            viewer_context, page = fresh_page()
+            denied, _ = authorize(page, session, metadata, "energy-app-a", "viewer")
+            viewer_context.close()
+        finally:
+            browser.close()
 
     # An authorized request is sent through the real OIDC adapter; fake only the paid model.
     calls = []

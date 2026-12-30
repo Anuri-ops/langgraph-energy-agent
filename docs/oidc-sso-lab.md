@@ -6,12 +6,13 @@ This is a local enterprise-style lab, not a production identity deployment. It u
 
 ## Automated validation
 
-The workflow creates a fresh realm and randomly generated credential, starts Keycloak, checks JWT unit tests, tests genuine authorization-code+PKCE exchanges, nonce verification, SSO across two clients, invalid tokens, role rejection and an authorized request with the underlying paid LLM mocked. It deletes the temporary container and realm file at completion.
+The workflow creates a fresh realm and randomly generated credential, starts Keycloak, checks JWT unit tests, tests genuine authorization-code+PKCE exchanges, nonce verification, SSO across two clients in a real headless browser, invalid tokens, role rejection and an authorized request with the underlying paid LLM mocked. It deletes the temporary container and realm file at completion.
 
 ## Local reproduction (Linux/bash with Docker; PowerShell users can use WSL)
 
 ```bash
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt 'playwright>=1.50,<2'
+python -m playwright install chromium
 export OIDC_LAB_PASSWORD="$(openssl rand -hex 32)"
 realm_dir="$(mktemp -d)"
 python -m enterprise_auth.realm "$realm_dir/energy-lab-realm.json"
