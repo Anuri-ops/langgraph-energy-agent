@@ -1,0 +1,2 @@
+-r requirements-mcp.txt
+a2a-sdk[http-server]==0.3.26
