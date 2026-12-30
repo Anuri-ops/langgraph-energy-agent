@@ -62,7 +62,7 @@ def run():
         assert metadata["issuer"] == ISSUER
         for field in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             assert metadata[field].startswith(ISSUER + "/")
-        browser = pw.chromium.launch(headless=True)
+        browser = pw.chromium.launch(headless=True, channel=os.getenv("OIDC_BROWSER_CHANNEL") or None)
         try:
             def fresh_page():
                 context = browser.new_context()
