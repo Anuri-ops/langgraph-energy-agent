@@ -132,7 +132,7 @@ def run():
                         "issuer_ok": c.get("iss") == ISSUER, "type_ok": c.get("typ") == "Bearer",
                         "client_ok": c.get("azp") == client,
                         "role_ok": "energy-reader" in c.get("realm_access", {}).get("roles", []),
-                        "required_claims": all(k in c for k in ("exp", "iat", "iss", "aud", "sub"))}, flush=True)
+                        "missing_claim_names": [k for k in ("exp", "iat", "iss", "aud", "sub") if k not in c]}, flush=True)
                 assert response.status_code == 200, f"Valid access token rejected: {response.status_code}"
                 assert response.json() == {"sub": sub_a, "client": client, "role": "energy-reader"}
             assert api.get("/identity", headers=headers(first["id_token"])).status_code == 401

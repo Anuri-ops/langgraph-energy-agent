@@ -12,7 +12,7 @@ def client(client_id, audience=True):
         "implicitFlowEnabled": False, "serviceAccountsEnabled": False,
         "redirectUris": [f"http://127.0.0.1:8766/callback/{client_id}"],
         "attributes": {"pkce.code.challenge.method": "S256"},
-        "defaultClientScopes": ["profile", "email"],
+        "defaultClientScopes": ["basic", "profile", "email"],
         "protocolMappers": [{
             "name": "energy realm roles", "protocol": "openid-connect",
             "protocolMapper": "oidc-usermodel-realm-role-mapper",
