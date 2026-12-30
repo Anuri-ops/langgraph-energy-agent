@@ -39,3 +39,16 @@ RAG readiness or model connectivity. No persistent index, rate limiting,
 external access or real OpenAI key is configured.
 
 Clean up with `kind delete cluster --name energy-agent`. Never commit secrets.
+
+## PowerShell operations and replica scaling drill
+
+On a Windows PowerShell 7 or Linux PowerShell runner with kubectl installed, after the local kind lab is running:
+
+```powershell
+pwsh -File scripts/k8s-operations.ps1
+pwsh -File scripts/k8s-operations.ps1 -ScaleTest
+```
+
+The script verifies the local kind context, lists workloads and optionally scales the deployment from one to two ready replicas and restores one replica in a finally block. The smoke-test workflow exercises this script. No model calls are made. This demonstrates infrastructure scaling and readiness only: it is not an autoscaling or throughput benchmark or proof of high availability. Do not scale live inference against shared local Chroma storage; durable data and telemetry need separate architecture.
+
+For local diagnosis inspect `kubectl get pods`, `kubectl describe deployment energy-agent` and `kubectl rollout status deployment/energy-agent`. Use container logs in a trusted environment only; avoid sharing keys, prompts or user data.
